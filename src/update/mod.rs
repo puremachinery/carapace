@@ -5514,8 +5514,8 @@ mod tests {
         )
         .unwrap();
         let evidence_path = update_startup_health_failure_path(dir.path());
-        let stale_time = filetime::FileTime::from_unix_time(1, 0);
-        filetime::set_file_mtime(&evidence_path, stale_time).unwrap();
+        let stale_time = crate::test_support::fs::unix_time(1, 0);
+        crate::test_support::fs::set_file_mtime(&evidence_path, stale_time);
 
         cleanup_stale_staged_updates(dir.path());
 
@@ -5559,8 +5559,8 @@ mod tests {
         )
         .unwrap();
         let evidence_path = update_startup_health_failure_path(dir.path());
-        let stale_time = filetime::FileTime::from_unix_time(1, 0);
-        filetime::set_file_mtime(&evidence_path, stale_time).unwrap();
+        let stale_time = crate::test_support::fs::unix_time(1, 0);
+        crate::test_support::fs::set_file_mtime(&evidence_path, stale_time);
 
         cleanup_stale_staged_updates(dir.path());
 
@@ -5579,8 +5579,8 @@ mod tests {
         );
         persist_update_startup_health_failure(dir.path(), &stale).unwrap();
         let evidence_path = update_startup_health_failure_path(dir.path());
-        let stale_time = filetime::FileTime::from_unix_time(1, 0);
-        filetime::set_file_mtime(&evidence_path, stale_time).unwrap();
+        let stale_time = crate::test_support::fs::unix_time(1, 0);
+        crate::test_support::fs::set_file_mtime(&evidence_path, stale_time);
 
         cleanup_stale_staged_updates(dir.path());
 
@@ -5599,8 +5599,8 @@ mod tests {
         let fresh_tmp = updates_dir.join("startup_health_failure.json.tmp");
         std::fs::write(&stale_tmp, b"stale tmp").unwrap();
         std::fs::write(&fresh_tmp, b"fresh tmp").unwrap();
-        let stale_time = filetime::FileTime::from_unix_time(1, 0);
-        filetime::set_file_mtime(&stale_tmp, stale_time).unwrap();
+        let stale_time = crate::test_support::fs::unix_time(1, 0);
+        crate::test_support::fs::set_file_mtime(&stale_tmp, stale_time);
 
         cleanup_stale_staged_updates(dir.path());
 
@@ -5623,9 +5623,9 @@ mod tests {
         tx.staged_path = Some(staged.to_string_lossy().into_owned());
         tx.bundle_path = Some(bundle.to_string_lossy().into_owned());
         persist_update_transaction(dir.path(), &tx).unwrap();
-        let stale_time = filetime::FileTime::from_unix_time(1, 0);
-        filetime::set_file_mtime(&staged, stale_time).unwrap();
-        filetime::set_file_mtime(&bundle, stale_time).unwrap();
+        let stale_time = crate::test_support::fs::unix_time(1, 0);
+        crate::test_support::fs::set_file_mtime(&staged, stale_time);
+        crate::test_support::fs::set_file_mtime(&bundle, stale_time);
 
         cleanup_stale_staged_updates(dir.path());
 
@@ -5641,8 +5641,8 @@ mod tests {
         std::fs::write(update_transaction_path(dir.path()), b"{not-json").unwrap();
         let stale_tmp = updates_dir.join("orphan.tmp");
         std::fs::write(&stale_tmp, b"stale").unwrap();
-        let stale_time = filetime::FileTime::from_unix_time(1, 0);
-        filetime::set_file_mtime(&stale_tmp, stale_time).unwrap();
+        let stale_time = crate::test_support::fs::unix_time(1, 0);
+        crate::test_support::fs::set_file_mtime(&stale_tmp, stale_time);
 
         cleanup_stale_staged_updates(dir.path());
 

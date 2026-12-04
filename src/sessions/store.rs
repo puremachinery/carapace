@@ -4645,11 +4645,10 @@ mod tests {
             .get(&session.id)
             .and_then(|cache| cache.history_signature.clone())
             .expect("first inbound append should seed protected dedupe cache");
-        filetime::set_file_mtime(
+        crate::test_support::fs::set_file_mtime(
             &history_path,
-            filetime::FileTime::from_unix_time(1_700_000_000, 0),
-        )
-        .unwrap();
+            crate::test_support::fs::unix_time(1_700_000_000, 0),
+        );
         assert_eq!(
             Some(cached_history_signature),
             SessionStore::protected_inbound_dedupe_history_signature(&history_path),
@@ -4748,20 +4747,18 @@ mod tests {
             .get(&session.id)
             .and_then(|cache| cache.history_signature.clone())
             .expect("first append should seed content-bound cache");
-        filetime::set_file_mtime(
+        crate::test_support::fs::set_file_mtime(
             &history_path,
-            filetime::FileTime::from_unix_time(1_700_000_000, 0),
-        )
-        .unwrap();
+            crate::test_support::fs::unix_time(1_700_000_000, 0),
+        );
         let rewritten = fs::read_to_string(&history_path)
             .unwrap()
             .replace("$event-a:example.com", "$event-b:example.com");
         fs::write(&history_path, rewritten).unwrap();
-        filetime::set_file_mtime(
+        crate::test_support::fs::set_file_mtime(
             &history_path,
-            filetime::FileTime::from_unix_time(1_700_000_000, 0),
-        )
-        .unwrap();
+            crate::test_support::fs::unix_time(1_700_000_000, 0),
+        );
 
         let replayed_original = ChatMessage::user(session.id.clone(), "fresh original")
             .with_metadata(serde_json::json!({

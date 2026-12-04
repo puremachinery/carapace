@@ -141,7 +141,6 @@ self-replace = "1.5"
 mach2 = "0.7"
 
 [dev-dependencies]
-filetime = "0.2"
 insta = { version = "1", features = ["json"] }
 tokio-test = "0.4"
 tempfile = "3"
