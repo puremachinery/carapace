@@ -31,7 +31,7 @@ keyring = { version = "3.6.3", default-features = false, features = ["apple-nati
 # feature cannot be upgraded in place. Carapace does not use wasmtime's
 # on-disk compilation cache. The list below is wasmtime 50's default
 # feature set without `cache`.
-wasmtime = { version = "50.0.2", default-features = false, features = [
+wasmtime = { version = "50.0.4", default-features = false, features = [
     "anyhow",
     "async",
     "backtrace",
@@ -120,18 +120,16 @@ matrix-sdk = { version = "0.20.0", default-features = false, features = ["e2e-en
 # blobs directly. This pin matches the store-encryption crate that
 # matrix-sdk 0.20.0 uses, so the CLI and the SDK share one parser.
 matrix-sdk-store-encryption = "0.20.0"
-# Default rusqlite uses the system libsqlite via libsqlite3-sys. The
-# Windows entry below adds the `bundled` feature to ship sqlite C
-# source (so MSVC builds don't need `sqlite3.lib` from the system).
-# On Unix the system-libsqlite path is preferred — `bundled` would
-# recompile the ~220 KB sqlite amalgamation on every Linux/macOS build
-# unnecessarily. This pin must stay on the same rusqlite line as
+# `bundled` compiles the SQLite that libsqlite3-sys ships, on every
+# platform. Features unify, so matrix-sdk-sqlite uses it too. Linking the
+# system library would leave SQLite security fixes to the OS, and
+# rusqlite 0.41 calls `sqlite3_error_offset`, which system SQLite below
+# 3.38 lacks. This pin must stay on the same rusqlite line as
 # matrix-sdk-sqlite: both pull libsqlite3-sys, and Cargo allows only
 # one package to link the native sqlite3 library.
-rusqlite = "0.41.1"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]
-rusqlite = { version = "0.41.1", features = ["bundled"] }
 win32job = "2.0.3"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading"] }
 rappct = "0.13.3"
