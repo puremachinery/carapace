@@ -179,8 +179,8 @@ pub fn verify_plugin_signature(
         });
     }
 
-    // `verify_strict` rejects small-order keys and non-canonical R, which plain
-    // `verify` accepts (an identity key verifies a zero signature for any bytes).
+    // `verify_strict` also rejects small-order publisher keys and R points. With
+    // an identity key, plain `verify` accepts forged signatures for any bytes.
     verifying_key
         .verify_strict(wasm_bytes, &signature)
         .map_err(|e| LoaderError::SignatureVerificationFailed {
@@ -342,31 +342,60 @@ mod tests {
         assert!(result.is_err());
     }
 
-    #[test]
-    fn test_verify_plugin_signature_rejects_weak_key_forgery() {
-        // Identity point as the publisher key, and a signature with R = identity
-        // and s = 0. Plain `verify` accepts it for any message.
-        let mut weak_key = [0u8; 32];
-        weak_key[0] = 1;
+    /// Compressed identity point.
+    const IDENTITY: [u8; 32] = {
+        let mut bytes = [0u8; 32];
+        bytes[0] = 1;
+        bytes
+    };
+
+    /// Compressed Ed25519 basepoint B.
+    const BASEPOINT: [u8; 32] = {
+        let mut bytes = [0x66u8; 32];
+        bytes[0] = 0x58;
+        bytes
+    };
+
+    /// Asserts plain `verify` accepts the forgery and the plugin check rejects it.
+    fn assert_forgery_rejected(publisher_key: [u8; 32], r: [u8; 32], s: [u8; 32]) {
         let mut forged = [0u8; 64];
-        forged[0] = 1;
+        forged[..32].copy_from_slice(&r);
+        forged[32..].copy_from_slice(&s);
         let wasm_bytes = b"attacker-chosen wasm";
 
-        let key = VerifyingKey::from_bytes(&weak_key).unwrap();
+        let key = VerifyingKey::from_bytes(&publisher_key).unwrap();
         assert!(key
             .verify(wasm_bytes, &Signature::from_bytes(&forged))
             .is_ok());
 
         let manifest = serde_json::json!({
             "my-plugin": {
-                "publisher_key": hex::encode(weak_key),
+                "publisher_key": hex::encode(publisher_key),
                 "signature": hex::encode(forged)
             }
         });
-        let config = SignatureConfig::default();
+        let result = verify_plugin_signature(
+            "my-plugin",
+            wasm_bytes,
+            &manifest,
+            &SignatureConfig::default(),
+        );
+        assert!(result.is_err(), "forged signature was accepted");
+    }
 
-        let result = verify_plugin_signature("my-plugin", wasm_bytes, &manifest, &config);
-        assert!(result.is_err(), "weak-key forgery was accepted");
+    #[test]
+    fn test_verify_plugin_signature_rejects_small_order_key_and_r() {
+        // A = identity, R = identity, s = 0 satisfies [s]B = R + [k]A.
+        assert_forgery_rejected(IDENTITY, IDENTITY, [0u8; 32]);
+    }
+
+    #[test]
+    fn test_verify_plugin_signature_rejects_small_order_key() {
+        // A = identity, R = B, s = 1 satisfies [s]B = R + [k]A with R of prime
+        // order, so only the weak-key check rejects it.
+        let mut s = [0u8; 32];
+        s[0] = 1;
+        assert_forgery_rejected(IDENTITY, BASEPOINT, s);
     }
 
     // ==================== Trusted Publishers ====================
