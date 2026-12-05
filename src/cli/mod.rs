@@ -5397,10 +5397,7 @@ fn plugin_entry_matches_filters(
             return false;
         }
     }
-    if only_failed && entry.state.as_deref() != Some("failed") {
-        return false;
-    }
-    true
+    !only_failed || entry.state.as_deref() == Some("failed")
 }
 
 fn maybe_fail_strict_plugin_status(
