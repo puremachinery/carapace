@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::env::ScopedEnv;
 
-static TEST_CONFIG_CACHE_LOCK: Mutex<()> = parking_lot::const_mutex(());
+static TEST_CONFIG_CACHE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Scoped global config-cache mutation helper for tests.
 ///
