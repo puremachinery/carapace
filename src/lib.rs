@@ -1,4 +1,7 @@
 #![deny(clippy::disallowed_methods)]
+// matrix-sdk 0.20's request futures nest deeper than the default limit of
+// 128; the MSRV trait solver overflows on them in channels::matrix.
+#![recursion_limit = "256"]
 
 //! carapace gateway library
 //!

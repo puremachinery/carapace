@@ -4354,6 +4354,10 @@ async fn build_authenticated_client(
     let client = Client::builder()
         .homeserver_url(&config.homeserver_url)
         .sqlite_store_with_config_and_cache_path(sqlite_config, Some(cache_dir))
+        // matrix-sdk 0.20 enables the event cache by default. Carapace
+        // reads no history from it, and with it on the SDK persists every
+        // synced event, including ones the sender allowlist rejects.
+        .with_event_cache(false)
         .request_config(request_config)
         .build()
         .await

@@ -629,11 +629,7 @@ impl SsrfProtection {
         }
 
         // 2001:db8::/32 - Documentation
-        if segments[0] == 0x2001 && segments[1] == 0x0db8 {
-            return true;
-        }
-
-        false
+        segments[0] == 0x2001 && segments[1] == 0x0db8
     }
 }
 
