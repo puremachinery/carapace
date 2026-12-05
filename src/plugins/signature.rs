@@ -5,7 +5,7 @@
 //! are stored in the plugins manifest. On load, the signature is verified
 //! before the module is instantiated.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use super::loader::LoaderError;
@@ -179,13 +179,14 @@ pub fn verify_plugin_signature(
         });
     }
 
-    // Verify signature
-    verifying_key.verify(wasm_bytes, &signature).map_err(|e| {
-        LoaderError::SignatureVerificationFailed {
+    // `verify_strict` rejects small-order keys and non-canonical R, which plain
+    // `verify` accepts (an identity key verifies a zero signature for any bytes).
+    verifying_key
+        .verify_strict(wasm_bytes, &signature)
+        .map_err(|e| LoaderError::SignatureVerificationFailed {
             plugin_name: plugin_name.to_string(),
             reason: format!("Ed25519 signature verification failed: {e}"),
-        }
-    })?;
+        })?;
 
     tracing::debug!(
         plugin = %plugin_name,
@@ -199,7 +200,7 @@ pub fn verify_plugin_signature(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::SigningKey;
+    use ed25519_dalek::{SigningKey, Verifier};
     use std::fs;
     use std::path::Path;
     use tempfile::TempDir;
@@ -235,7 +236,7 @@ mod tests {
         let wasm_bytes = b"fake wasm module bytes";
 
         let signature = sign_wasm_bytes(wasm_bytes, &signing_key);
-        assert!(verifying_key.verify(wasm_bytes, &signature).is_ok());
+        assert!(verifying_key.verify_strict(wasm_bytes, &signature).is_ok());
     }
 
     #[test]
@@ -245,7 +246,9 @@ mod tests {
         let tampered_bytes = b"tampered wasm bytes";
 
         let signature = sign_wasm_bytes(wasm_bytes, &signing_key);
-        assert!(verifying_key.verify(tampered_bytes, &signature).is_err());
+        assert!(verifying_key
+            .verify_strict(tampered_bytes, &signature)
+            .is_err());
     }
 
     #[test]
@@ -255,7 +258,9 @@ mod tests {
         let wasm_bytes = b"wasm bytes";
 
         let signature = sign_wasm_bytes(wasm_bytes, &signing_key);
-        assert!(wrong_verifying_key.verify(wasm_bytes, &signature).is_err());
+        assert!(wrong_verifying_key
+            .verify_strict(wasm_bytes, &signature)
+            .is_err());
     }
 
     // ==================== Key Parsing ====================
@@ -335,6 +340,33 @@ mod tests {
 
         let result = verify_plugin_signature("test-plugin", tampered, &manifest, &config);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_verify_plugin_signature_rejects_weak_key_forgery() {
+        // Identity point as the publisher key, and a signature with R = identity
+        // and s = 0. Plain `verify` accepts it for any message.
+        let mut weak_key = [0u8; 32];
+        weak_key[0] = 1;
+        let mut forged = [0u8; 64];
+        forged[0] = 1;
+        let wasm_bytes = b"attacker-chosen wasm";
+
+        let key = VerifyingKey::from_bytes(&weak_key).unwrap();
+        assert!(key
+            .verify(wasm_bytes, &Signature::from_bytes(&forged))
+            .is_ok());
+
+        let manifest = serde_json::json!({
+            "my-plugin": {
+                "publisher_key": hex::encode(weak_key),
+                "signature": hex::encode(forged)
+            }
+        });
+        let config = SignatureConfig::default();
+
+        let result = verify_plugin_signature("my-plugin", wasm_bytes, &manifest, &config);
+        assert!(result.is_err(), "weak-key forgery was accepted");
     }
 
     // ==================== Trusted Publishers ====================
