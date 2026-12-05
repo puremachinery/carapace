@@ -305,7 +305,7 @@ mod tests {
     use crate::auth::profiles::{
         AuthProfile, AuthProfileCredentialKind, OAuthProvider, ProfileStore,
     };
-    use filetime::{set_file_mtime, FileTime};
+    use crate::test_support::fs::{set_file_mtime, unix_time};
     use std::sync::atomic::AtomicUsize;
 
     fn anthropic_token_profile(id: &str, token: &str) -> AuthProfile {
@@ -337,10 +337,9 @@ mod tests {
     }
 
     fn restore_modified_time(path: &Path, modified_ns: u128) {
-        let seconds = (modified_ns / 1_000_000_000) as i64;
+        let seconds = (modified_ns / 1_000_000_000) as u64;
         let nanos = (modified_ns % 1_000_000_000) as u32;
-        set_file_mtime(path, FileTime::from_unix_time(seconds, nanos))
-            .expect("restore metadata alias mtime");
+        set_file_mtime(path, unix_time(seconds, nanos));
     }
 
     #[test]
