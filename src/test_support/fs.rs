@@ -13,7 +13,7 @@ pub(crate) fn set_file_mtime(path: &Path, mtime: SystemTime) {
         .write(true)
         .open(path)
         .and_then(|file| file.set_times(FileTimes::new().set_modified(mtime)))
-        .unwrap_or_else(|err| panic!("set mtime on {}: {err}", path.display()));
+        .expect("set file mtime");
 }
 
 /// `UNIX_EPOCH` plus `secs` seconds and `nanos` nanoseconds.
