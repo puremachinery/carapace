@@ -25,7 +25,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_STABLE_TOOLCHAIN: stable
-  RUST_MSRV_TOOLCHAIN: 1.95.0
+  RUST_MSRV_TOOLCHAIN: 1.97.0
   CARGO_NEXTEST_VERSION: 0.9.132
   CARGO_AUDIT_VERSION: 0.22.1
   CARGO_DENY_VERSION: 0.19.0
@@ -288,7 +288,9 @@ jobs:
         with:
           toolchain: ${{ env.RUST_MSRV_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo check --all-targets
+      # rust-toolchain.toml pins `stable`; the explicit `+toolchain` overrides it
+      # so this job really builds with the declared MSRV.
+      - run: cargo +"$RUST_MSRV_TOOLCHAIN" check --all-targets
 
   audit:
     name: Security Audit
