@@ -9,7 +9,7 @@ use std::ffi::{OsStr, OsString};
 
 use parking_lot::{Mutex, MutexGuard};
 
-static TEST_ENV_LOCK: Mutex<()> = parking_lot::const_mutex(());
+static TEST_ENV_LOCK: Mutex<()> = Mutex::new(());
 
 /// Scoped process-env mutation helper for tests.
 ///

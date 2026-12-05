@@ -5,7 +5,7 @@
 //! are stored in the plugins manifest. On load, the signature is verified
 //! before the module is instantiated.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use super::loader::LoaderError;
@@ -179,13 +179,14 @@ pub fn verify_plugin_signature(
         });
     }
 
-    // Verify signature
-    verifying_key.verify(wasm_bytes, &signature).map_err(|e| {
-        LoaderError::SignatureVerificationFailed {
+    // `verify_strict` also rejects small-order publisher keys and R points. With
+    // an identity key, plain `verify` accepts forged signatures for any bytes.
+    verifying_key
+        .verify_strict(wasm_bytes, &signature)
+        .map_err(|e| LoaderError::SignatureVerificationFailed {
             plugin_name: plugin_name.to_string(),
             reason: format!("Ed25519 signature verification failed: {e}"),
-        }
-    })?;
+        })?;
 
     tracing::debug!(
         plugin = %plugin_name,
@@ -199,7 +200,7 @@ pub fn verify_plugin_signature(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::SigningKey;
+    use ed25519_dalek::{SigningKey, Verifier};
     use std::fs;
     use std::path::Path;
     use tempfile::TempDir;
@@ -235,7 +236,7 @@ mod tests {
         let wasm_bytes = b"fake wasm module bytes";
 
         let signature = sign_wasm_bytes(wasm_bytes, &signing_key);
-        assert!(verifying_key.verify(wasm_bytes, &signature).is_ok());
+        assert!(verifying_key.verify_strict(wasm_bytes, &signature).is_ok());
     }
 
     #[test]
@@ -245,7 +246,9 @@ mod tests {
         let tampered_bytes = b"tampered wasm bytes";
 
         let signature = sign_wasm_bytes(wasm_bytes, &signing_key);
-        assert!(verifying_key.verify(tampered_bytes, &signature).is_err());
+        assert!(verifying_key
+            .verify_strict(tampered_bytes, &signature)
+            .is_err());
     }
 
     #[test]
@@ -255,7 +258,9 @@ mod tests {
         let wasm_bytes = b"wasm bytes";
 
         let signature = sign_wasm_bytes(wasm_bytes, &signing_key);
-        assert!(wrong_verifying_key.verify(wasm_bytes, &signature).is_err());
+        assert!(wrong_verifying_key
+            .verify_strict(wasm_bytes, &signature)
+            .is_err());
     }
 
     // ==================== Key Parsing ====================
@@ -335,6 +340,62 @@ mod tests {
 
         let result = verify_plugin_signature("test-plugin", tampered, &manifest, &config);
         assert!(result.is_err());
+    }
+
+    /// Compressed identity point.
+    const IDENTITY: [u8; 32] = {
+        let mut bytes = [0u8; 32];
+        bytes[0] = 1;
+        bytes
+    };
+
+    /// Compressed Ed25519 basepoint B.
+    const BASEPOINT: [u8; 32] = {
+        let mut bytes = [0x66u8; 32];
+        bytes[0] = 0x58;
+        bytes
+    };
+
+    /// Asserts plain `verify` accepts the forgery and the plugin check rejects it.
+    fn assert_forgery_rejected(publisher_key: [u8; 32], r: [u8; 32], s: [u8; 32]) {
+        let mut forged = [0u8; 64];
+        forged[..32].copy_from_slice(&r);
+        forged[32..].copy_from_slice(&s);
+        let wasm_bytes = b"attacker-chosen wasm";
+
+        let key = VerifyingKey::from_bytes(&publisher_key).unwrap();
+        assert!(key
+            .verify(wasm_bytes, &Signature::from_bytes(&forged))
+            .is_ok());
+
+        let manifest = serde_json::json!({
+            "my-plugin": {
+                "publisher_key": hex::encode(publisher_key),
+                "signature": hex::encode(forged)
+            }
+        });
+        let result = verify_plugin_signature(
+            "my-plugin",
+            wasm_bytes,
+            &manifest,
+            &SignatureConfig::default(),
+        );
+        assert!(result.is_err(), "forged signature was accepted");
+    }
+
+    #[test]
+    fn test_verify_plugin_signature_rejects_small_order_key_and_r() {
+        // A = identity, R = identity, s = 0 satisfies [s]B = R + [k]A.
+        assert_forgery_rejected(IDENTITY, IDENTITY, [0u8; 32]);
+    }
+
+    #[test]
+    fn test_verify_plugin_signature_rejects_small_order_key() {
+        // A = identity, R = B, s = 1 satisfies [s]B = R + [k]A with R of prime
+        // order, so only the weak-key check rejects it.
+        let mut s = [0u8; 32];
+        s[0] = 1;
+        assert_forgery_rejected(IDENTITY, BASEPOINT, s);
     }
 
     // ==================== Trusted Publishers ====================
