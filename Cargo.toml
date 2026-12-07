@@ -79,7 +79,7 @@ x509-parser = "0.18"
 tokio-rustls = "0.26"
 rustls = "0.23"
 rustls-pki-types = "1"
-axum-server = { version = "0.8", features = ["tls-rustls"] }
+axum-server = { version = "0.9", features = ["tls-rustls"] }
 # Direct dep for `hyper_util::rt::TokioTimer`, needed to install a
 # header_read_timeout on the TLS listener (axum-server's
 # http_builder().http1() requires a timer to be configured before
