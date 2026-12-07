@@ -87,7 +87,7 @@ axum-server = { version = "0.8", features = ["tls-rustls"] }
 # via axum-server itself; promoting to a direct dep makes the import
 # explicit at the call site in src/main.rs::launch_tls_server.
 hyper-util = { version = "0.1", features = ["tokio"] }
-notify = { version = "8.2.0", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
 flate2 = "1"
 tar = "0.4"
 aes-gcm = "0.11"
