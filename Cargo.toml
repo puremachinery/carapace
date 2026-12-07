@@ -136,7 +136,7 @@ rappct = "0.13.3"
 self-replace = "1.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-mach2 = "0.7"
+mach2 = "0.8"
 
 [dev-dependencies]
 insta = { version = "1", features = ["json"] }
