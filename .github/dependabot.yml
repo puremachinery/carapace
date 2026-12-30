@@ -14,6 +14,10 @@ updates:
     # Security updates ignore this schedule.
     schedule:
       interval: "weekly"
+    # Give a hijacked or broken release time to be caught. Security updates
+    # ignore this too.
+    cooldown:
+      default-days: 14
     open-pull-requests-limit: 99
     groups:
       # wasmtime and the wasm-tools crates ship as one upstream release train.
@@ -87,6 +91,8 @@ updates:
     directory: "/" # Location of package manifests
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 14
     open-pull-requests-limit: 99
     groups:
       github-actions-minor-patch:
