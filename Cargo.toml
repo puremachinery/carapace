@@ -73,13 +73,13 @@ sha2 = { version = "0.11", features = ["zeroize"] }
 hkdf = "0.13"
 hmac = "0.13"
 subtle = "2"
-mdns-sd = "0.21"
+mdns-sd = "0.23"
 rcgen = "0.14"
 x509-parser = "0.18"
 tokio-rustls = "0.26"
 rustls = "0.23"
 rustls-pki-types = "1"
-axum-server = { version = "0.8", features = ["tls-rustls"] }
+axum-server = { version = "0.9", features = ["tls-rustls"] }
 # Direct dep for `hyper_util::rt::TokioTimer`, needed to install a
 # header_read_timeout on the TLS listener (axum-server's
 # http_builder().http1() requires a timer to be configured before
@@ -87,7 +87,7 @@ axum-server = { version = "0.8", features = ["tls-rustls"] }
 # via axum-server itself; promoting to a direct dep makes the import
 # explicit at the call site in src/main.rs::launch_tls_server.
 hyper-util = { version = "0.1", features = ["tokio"] }
-notify = { version = "8.2.0", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "9.0.1", default-features = false, features = ["macos_fsevent"] }
 flate2 = "1"
 tar = "0.4"
 aes-gcm = "0.11"
@@ -131,12 +131,12 @@ rusqlite = { version = "0.41.1", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]
 win32job = "2.0.3"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading"] }
 rappct = "0.13.3"
 self-replace = "1.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-mach2 = "0.7"
+mach2 = "0.8"
 
 [dev-dependencies]
 insta = { version = "1", features = ["json"] }

@@ -4524,7 +4524,8 @@ pub(crate) async fn connect_ws(
     trust_invalid: bool,
 ) -> Result<WsStream, Box<dyn std::error::Error>> {
     if trust_invalid && ws_url.starts_with("wss://") {
-        let config = rustls::ClientConfig::builder()
+        let config = rustls::ClientConfig::builder_with_provider(crate::tls::crypto_provider())
+            .with_safe_default_protocol_versions()?
             .dangerous()
             .with_custom_certificate_verifier(std::sync::Arc::new(InsecureCertVerifier))
             .with_no_client_auth();
