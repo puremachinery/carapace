@@ -1906,6 +1906,44 @@ mod tests {
     }
 
     #[test]
+    fn test_file_move_and_file_write_wait_for_the_mutation_lock() {
+        let tmp = setup_test_tree();
+        let root = tmp.path().canonicalize().unwrap();
+        let (src, moved, written) = (
+            root.join("hello.txt"),
+            root.join("moved.txt"),
+            root.join("written.txt"),
+        );
+
+        std::thread::scope(|scope| {
+            let guard = FILE_MUTATION_LOCK.lock();
+            let mover = scope.spawn(|| invoke_file_move(&root, &src, &moved));
+            let writer = scope.spawn(|| {
+                let tools = filesystem_tools(&make_test_config(&root, true));
+                let tool = tools.iter().find(|t| t.name == "file_write").unwrap();
+                let args = json!({ "path": written.to_str().unwrap(), "content": "new" });
+                (tool.handler)(args, &test_ctx())
+            });
+
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let changed_early = moved.exists() || written.exists();
+            drop(guard);
+
+            assert!(matches!(
+                mover.join().unwrap(),
+                ToolInvokeResult::Success { .. }
+            ));
+            assert!(matches!(
+                writer.join().unwrap(),
+                ToolInvokeResult::Success { .. }
+            ));
+            assert!(!changed_early, "a file changed while the lock was held");
+        });
+        assert_eq!(fs::read_to_string(&moved).unwrap(), "hello world");
+        assert_eq!(fs::read_to_string(&written).unwrap(), "new");
+    }
+
+    #[test]
     fn test_file_move_allows_case_only_rename() {
         let tmp = setup_test_tree();
         let src = tmp.path().join("hello.txt");
