@@ -98,10 +98,33 @@ where
     }
 }
 
-#[cfg(windows)]
-fn is_windows_existing_destination_rename_error(err: &std::io::Error) -> bool {
-    matches!(err.kind(), std::io::ErrorKind::AlreadyExists)
-        || matches!(err.raw_os_error(), Some(80 | 183))
+/// Move `source` to `dest`, failing with `AlreadyExists` instead of replacing `dest`.
+///
+/// `fs::rename` replaces an existing file on every platform, and a separate
+/// existence check would let two concurrent moves to one destination both pass.
+/// `hard_link` checks and creates in one step. `source` must be canonical.
+fn rename_no_replace(source: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    match fs::hard_link(source, dest) {
+        Ok(()) => fs::remove_file(source).inspect_err(|_| {
+            // Undo the link so a failed move leaves only the source.
+            let _ = fs::remove_file(dest);
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            // On a case-insensitive filesystem, `a.txt` -> `A.txt` finds the source itself.
+            if fs::canonicalize(dest).is_ok_and(|existing| existing == source) {
+                fs::rename(source, dest)
+            } else {
+                Err(e)
+            }
+        }
+        // Some filesystems (exFAT, some network shares) have no hard links. Only
+        // here can another writer create `dest` between the check and the rename.
+        Err(_) => match fs::symlink_metadata(dest) {
+            Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::rename(source, dest),
+            Err(e) => Err(e),
+        },
+    }
 }
 
 /// Validate a requested path against the operator-configured
@@ -997,7 +1020,7 @@ fn file_write_tool(config: Arc<FilesystemConfig>) -> BuiltinTool {
 fn file_move_tool(config: Arc<FilesystemConfig>) -> BuiltinTool {
     BuiltinTool {
         name: "file_move".to_string(),
-        description: "Move or rename a file within configured filesystem roots.".to_string(),
+        description: "Move or rename a file within configured filesystem roots. Fails if the destination already exists.".to_string(),
         input_schema: json!({
             "type": "object",
             "properties": {
@@ -1060,28 +1083,18 @@ fn file_move_tool(config: Arc<FilesystemConfig>) -> BuiltinTool {
                     Err(e) => return ToolInvokeResult::tool_error(e),
                 };
 
-                let rename_result = fs::rename(&source, &dest);
-
-                #[cfg(windows)]
-                let rename_result = if matches!(
-                    rename_result.as_ref().err(),
-                    Some(err) if dest.exists() && is_windows_existing_destination_rename_error(err)
-                ) {
-                    // Windows std::fs::rename does not replace an existing destination.
-                    // This remove-then-rename fallback still has an inherent TOCTOU gap:
-                    // another process can recreate `dest` between the remove and rename.
-                    fs::remove_file(&dest).and_then(|()| fs::rename(&source, &dest))
-                } else {
-                    rename_result
-                };
-
-                match rename_result {
+                match rename_no_replace(&source, &dest) {
                     Ok(()) => ToolInvokeResult::success(json!({
                         "source": source.to_string_lossy(),
                         "destination": dest.to_string_lossy()
                     })),
                     Err(e) => {
-                        let msg = if e.kind() == std::io::ErrorKind::CrossesDevices {
+                        let msg = if e.kind() == std::io::ErrorKind::AlreadyExists {
+                            format!(
+                                "destination \"{}\" already exists; file_move does not overwrite files",
+                                dest.display()
+                            )
+                        } else if e.kind() == std::io::ErrorKind::CrossesDevices {
                             format!(
                                 "cannot move across filesystems from \"{}\" to \"{}\"",
                                 source.display(),
@@ -1799,18 +1812,92 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    fn invoke_file_move(
+        root: &std::path::Path,
+        source: &std::path::Path,
+        destination: &std::path::Path,
+    ) -> ToolInvokeResult {
+        let tools = filesystem_tools(&make_test_config(root, true));
+        let tool = tools.iter().find(|t| t.name == "file_move").unwrap();
+        (tool.handler)(
+            json!({
+                "source": source.to_str().unwrap(),
+                "destination": destination.to_str().unwrap()
+            }),
+            &test_ctx(),
+        )
+    }
+
     #[test]
-    fn test_windows_existing_destination_rename_error_detection() {
-        assert!(is_windows_existing_destination_rename_error(
-            &std::io::Error::from_raw_os_error(80)
-        ));
-        assert!(is_windows_existing_destination_rename_error(
-            &std::io::Error::from_raw_os_error(183)
-        ));
-        assert!(!is_windows_existing_destination_rename_error(
-            &std::io::Error::from_raw_os_error(5)
-        ));
+    fn test_file_move_refuses_existing_destination() {
+        let tmp = setup_test_tree();
+        let src = tmp.path().join("hello.txt");
+        let dst = tmp.path().join("existing.txt");
+        fs::write(&dst, "keep me").unwrap();
+
+        match invoke_file_move(tmp.path(), &src, &dst) {
+            ToolInvokeResult::Error { error, .. } => {
+                assert!(
+                    error.message.contains("already exists"),
+                    "{}",
+                    error.message
+                );
+            }
+            _ => panic!("expected existing-destination error"),
+        }
+        assert_eq!(fs::read_to_string(&src).unwrap(), "hello world");
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "keep me");
+    }
+
+    #[test]
+    fn test_file_move_concurrent_moves_to_one_destination_lose_nothing() {
+        const MOVES: usize = 8;
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let dst = root.join("dst.txt");
+        let sources: Vec<PathBuf> = (0..MOVES).map(|i| root.join(format!("{i}.txt"))).collect();
+        for (i, src) in sources.iter().enumerate() {
+            fs::write(src, i.to_string()).unwrap();
+        }
+
+        let barrier = std::sync::Barrier::new(MOVES);
+        let results: Vec<std::io::Result<()>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = sources
+                .iter()
+                .map(|src| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        rename_no_replace(src, &dst)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        for (i, (src, result)) in sources.iter().zip(&results).enumerate() {
+            let kept_at = if result.is_ok() { &dst } else { src };
+            assert_eq!(fs::read_to_string(kept_at).unwrap(), i.to_string());
+        }
+    }
+
+    #[test]
+    fn test_file_move_allows_case_only_rename() {
+        let tmp = setup_test_tree();
+        let src = tmp.path().join("hello.txt");
+        let dst = tmp.path().join("Hello.txt");
+
+        match invoke_file_move(tmp.path(), &src, &dst) {
+            ToolInvokeResult::Success { .. } => {}
+            ToolInvokeResult::Error { error, .. } => panic!("{}", error.message),
+        }
+        let names: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(names.contains(&"Hello.txt".into()));
+        assert!(!names.contains(&"hello.txt".into()));
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "hello world");
     }
 
     #[test]

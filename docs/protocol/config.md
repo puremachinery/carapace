@@ -438,6 +438,7 @@ Behavior:
   - `file_stat`
   - `file_search`
 - `file_write` and `file_move` are only registered when `filesystem.writeAccess = true`
+- `file_move` fails if the destination already exists; `file_write` replaces an existing file
 - `filesystem.roots` should be absolute existing paths
 - `filesystem.excludePatterns` deny matching paths even when they are inside an allowed root
 - malformed filesystem config fail-closes startup with schema errors; if validation is bypassed in a runtime/test path, filesystem tool registration still disables itself rather than enabling a partial tool set
