@@ -6,9 +6,14 @@
 version: 2
 updates:
   - package-ecosystem: "cargo" # See documentation for possible values
-    directory: "/" # Location of package manifests
+    # fuzz/ declares its own [workspace] with an independent lock file. Listing
+    # both here lets one PR update both locks.
+    directories:
+      - "/"
+      - "/fuzz"
+    # Security updates ignore this schedule.
     schedule:
-      interval: "daily"
+      interval: "weekly"
     open-pull-requests-limit: 99
     groups:
       # wasmtime and the wasm-tools crates ship as one upstream release train.
@@ -18,7 +23,7 @@ updates:
       # update-types is omitted so every bump stays here, including Cargo
       # majors. These are 0.x crates, so 0.258 -> 0.259 counts as major.
       #
-      # The crates only arrive here because cargo-minor-patch excludes them.
+      # The crates only arrive here because the other version groups exclude them.
       # A patternless group scores 500 and a wildcard such as wit-* scores
       # about 90, so the catch-all takes them, rejects the major, and opens
       # an individual PR per crate.
@@ -43,7 +48,7 @@ updates:
         update-types:
           - "minor"
           - "patch"
-        # Keep in sync with wasm-toolchain. Without this, that group's
+        # Keep in sync with wasm-toolchain and cargo-major. Without this, that group's
         # wildcard patterns lose the specificity contest to this patternless
         # group, and the 0.x toolchain bumps fall out as individual PRs.
         exclude-patterns:
@@ -56,28 +61,32 @@ updates:
           - "wasm-compose"
           - "wasm-metadata"
           - "wast"
-
-  # fuzz/ declares its own [workspace] with an independent lock file, which the
-  # entry above does not cover. Left alone it drifts: before this was added the
-  # fuzz lock still resolved wasmtime 46.0.1 while the root was on 47.0.4, and
-  # `cargo metadata --manifest-path fuzz/Cargo.toml --locked` already failed on
-  # master.
-  - package-ecosystem: "cargo"
-    directory: "/fuzz"
-    schedule:
-      interval: "daily"
-    open-pull-requests-limit: 99
-    groups:
-      fuzz-minor-patch:
+      # If one of these breaks the build, update it in its own PR so the rest
+      # can merge.
+      cargo-major:
         applies-to: "version-updates"
         update-types:
-          - "minor"
-          - "patch"
+          - "major"
+        # Keep in sync with wasm-toolchain, as above.
+        exclude-patterns:
+          - "wit-*"
+          - "wasmtime"
+          - "wasmtime-*"
+          - "wasmparser"
+          - "wasmprinter"
+          - "wasm-encoder"
+          - "wasm-compose"
+          - "wasm-metadata"
+          - "wast"
+      cargo-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
 
   - package-ecosystem: "github-actions" # See documentation for possible values
     directory: "/" # Location of package manifests
     schedule:
-      interval: "daily"
+      interval: "weekly"
     open-pull-requests-limit: 99
     groups:
       github-actions-minor-patch:
