@@ -533,8 +533,11 @@ fn memory_store_path(agent_id: Option<&str>) -> PathBuf {
     base.join(format!("{safe_key}.json"))
 }
 
-/// Load the memory store from disk.
-fn load_memory(path: &Path) -> HashMap<String, String> {
+/// Load the memory store from disk. A missing file is an empty store.
+///
+/// Any other failure is an error: a writer that treated an unreadable
+/// store as empty would replace every saved entry with its own.
+fn load_memory(path: &Path) -> Result<HashMap<String, String>, String> {
     // SECURITY: route via `read_to_vec_no_hang_no_follow_capped` so
     // a same-uid attacker who plants a FIFO or symlink at any
     // `memory/<key>.json` path cannot hang daemon-side tool
@@ -548,13 +551,26 @@ fn load_memory(path: &Path) -> HashMap<String, String> {
         match crate::paths::read_to_vec_no_hang_no_follow_capped(path, AGENT_MEMORY_FILE_MAX_BYTES)
         {
             Ok(Some(bytes)) => bytes,
-            Ok(None) => return HashMap::new(),
-            Err(_) => return HashMap::new(),
+            Ok(None) => return Ok(HashMap::new()),
+            Err(e) => return Err(unreadable_memory(path, &e.to_string())),
         };
-    let Ok(content) = std::str::from_utf8(&bytes) else {
-        return HashMap::new();
-    };
-    serde_json::from_str(content).unwrap_or_default()
+    // serde_json's own message can quote stored values, so report only
+    // the position.
+    serde_json::from_slice(&bytes).map_err(|e| {
+        let reason = format!("invalid JSON at line {} column {}", e.line(), e.column());
+        unreadable_memory(path, &reason)
+    })
+}
+
+/// Log the store path for the operator and return a path-free message
+/// for the model.
+fn unreadable_memory(path: &Path, reason: &str) -> String {
+    tracing::warn!(
+        path = %path.display(),
+        reason,
+        "agent memory store is unreadable; repair or move the file to restore memory"
+    );
+    format!("memory store is unreadable and was left unchanged: {reason}")
 }
 
 /// Save the memory store to disk atomically. Uses the standard
@@ -571,6 +587,13 @@ fn save_memory(path: &PathBuf, data: &HashMap<String, String>) -> Result<(), Str
     }
     let json = serde_json::to_string_pretty(data)
         .map_err(|e| format!("failed to serialize memory: {e}"))?;
+    // JSON escaping can expand a store that is within the entry caps
+    // past the size `load_memory` accepts.
+    if json.len() as u64 > AGENT_MEMORY_FILE_MAX_BYTES {
+        return Err(format!(
+            "memory store would exceed {AGENT_MEMORY_FILE_MAX_BYTES} bytes on disk"
+        ));
+    }
 
     // Unique tmp + O_NOFOLLOW + O_EXCL + mode 0o600 via shared helper.
     // Agent memory may contain whatever the model deemed memory-worthy
@@ -600,6 +623,33 @@ fn save_memory(path: &PathBuf, data: &HashMap<String, String>) -> Result<(), Str
     result
 }
 
+/// Insert one entry into the store at `path`.
+///
+/// The lock spans load through save so concurrent writers cannot drop
+/// each other's entries.
+fn write_memory_entry(path: &PathBuf, key: String, value: String) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("failed to create directory: {e}"))?;
+    }
+    let _lock = crate::sessions::file_lock::FileLock::acquire(path)
+        .map_err(|e| format!("failed to lock memory store: {e}"))?;
+    let mut store = load_memory(path)?;
+    // Whole-store cap: prevent an attacker who can issue many
+    // distinct writes from filling disk via the sum of keys
+    // and values. Computed against the post-insert store so
+    // a replacement that shrinks the store is allowed even
+    // when at-cap.
+    store.insert(key, value);
+    let total: usize = store.iter().map(|(k, v)| k.len() + v.len()).sum();
+    if total > MEMORY_WRITE_MAX_STORE_BYTES {
+        return Err(format!(
+            "memory store would exceed {} bytes ({}/{} bytes used)",
+            MEMORY_WRITE_MAX_STORE_BYTES, total, MEMORY_WRITE_MAX_STORE_BYTES
+        ));
+    }
+    save_memory(path, &store)
+}
+
 fn memory_read_tool() -> BuiltinTool {
     BuiltinTool {
         name: "memory_read".to_string(),
@@ -621,7 +671,10 @@ fn memory_read_tool() -> BuiltinTool {
                 None => return ToolInvokeResult::tool_error("missing required parameter: key"),
             };
             let path = memory_store_path(ctx.agent_id.as_deref());
-            let store = load_memory(&path);
+            let store = match load_memory(&path) {
+                Ok(store) => store,
+                Err(e) => return ToolInvokeResult::tool_error(e),
+            };
             let value = store.get(&key).cloned();
             ToolInvokeResult::success(json!({ "value": value }))
         }),
@@ -683,21 +736,7 @@ fn memory_write_tool() -> BuiltinTool {
                 ));
             }
             let path = memory_store_path(ctx.agent_id.as_deref());
-            let mut store = load_memory(&path);
-            // Whole-store cap: prevent an attacker who can issue many
-            // distinct writes from filling disk via the sum of keys
-            // and values. Computed against the post-insert store so
-            // a replacement that shrinks the store is allowed even
-            // when at-cap.
-            store.insert(key, value);
-            let total: usize = store.iter().map(|(k, v)| k.len() + v.len()).sum();
-            if total > MEMORY_WRITE_MAX_STORE_BYTES {
-                return ToolInvokeResult::tool_error(format!(
-                    "memory store would exceed {} bytes ({}/{} bytes used)",
-                    MEMORY_WRITE_MAX_STORE_BYTES, total, MEMORY_WRITE_MAX_STORE_BYTES
-                ));
-            }
-            match save_memory(&path, &store) {
+            match write_memory_entry(&path, key, value) {
                 Ok(()) => ToolInvokeResult::success(json!({ "ok": true })),
                 Err(e) => ToolInvokeResult::tool_error(e),
             }
@@ -716,7 +755,10 @@ fn memory_list_tool() -> BuiltinTool {
         }),
         handler: Box::new(|_args, ctx| {
             let path = memory_store_path(ctx.agent_id.as_deref());
-            let store = load_memory(&path);
+            let store = match load_memory(&path) {
+                Ok(store) => store,
+                Err(e) => return ToolInvokeResult::tool_error(e),
+            };
             let mut keys: Vec<String> = store.keys().cloned().collect();
             keys.sort();
             ToolInvokeResult::success(json!({ "keys": keys }))
@@ -1567,7 +1609,7 @@ mod tests {
         save_memory(&path, &store).unwrap();
 
         // Read
-        let loaded = load_memory(&path);
+        let loaded = load_memory(&path).unwrap();
         assert_eq!(loaded.get("greeting").unwrap(), "hello world");
     }
 
@@ -1672,7 +1714,7 @@ mod tests {
 
         // Verify the on-disk store still has the original keys and
         // does NOT contain the rejected entry.
-        let loaded = load_memory(&path);
+        let loaded = load_memory(&path).unwrap();
         assert!(
             !loaded.contains_key("overflow"),
             "rejected write must not appear on disk"
@@ -1706,8 +1748,70 @@ mod tests {
     fn test_memory_read_nonexistent() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("nonexistent.json");
-        let loaded = load_memory(&path);
+        let loaded = load_memory(&path).unwrap();
         assert!(loaded.is_empty());
+    }
+
+    #[test]
+    fn test_memory_write_leaves_unreadable_store_unchanged() {
+        let cases: [(&str, &[u8]); 4] = [
+            ("truncated", br#"{"saved": "note"#),
+            ("empty", b""),
+            ("wrong type", br#"{"saved": 12345}"#),
+            ("not utf-8", b"{\"saved\": \"\xff\"}"),
+        ];
+        for (name, damaged) in cases {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("agent.json");
+            std::fs::write(&path, damaged).unwrap();
+
+            let error = write_memory_entry(&path, "new".into(), "entry".into()).unwrap_err();
+
+            assert!(error.contains("left unchanged"), "{name}: {error}");
+            assert!(
+                !error.contains("12345"),
+                "{name}: error quotes a stored value"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), damaged, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_memory_write_keeps_entries_from_concurrent_writers() {
+        const WRITERS: usize = 8;
+        const WRITES: usize = 10;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent.json");
+        let start = std::sync::Barrier::new(WRITERS);
+
+        std::thread::scope(|scope| {
+            for writer in 0..WRITERS {
+                let (path, start) = (&path, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    for i in 0..WRITES {
+                        write_memory_entry(path, format!("{writer}-{i}"), "v".into()).unwrap();
+                    }
+                });
+            }
+        });
+
+        assert_eq!(load_memory(&path).unwrap().len(), WRITERS * WRITES);
+    }
+
+    #[test]
+    fn test_save_memory_rejects_store_too_large_to_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent.json");
+        write_memory_entry(&path, "saved".into(), "note".into()).unwrap();
+
+        // Each NUL is one byte in memory and six once escaped.
+        let value = "\0".repeat(MEMORY_WRITE_MAX_STORE_BYTES - 1024);
+        write_memory_entry(&path, "big".into(), value).unwrap_err();
+
+        let loaded = load_memory(&path).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded["saved"], "note");
     }
 
     #[test]
