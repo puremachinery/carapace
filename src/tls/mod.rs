@@ -198,12 +198,19 @@ fn build_server_config(
     // This is idempotent; if already installed, the Err is ignored.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
-    let server_config = rustls::ServerConfig::builder()
+    let server_config = rustls::ServerConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| TlsError::ConfigBuildError(e.to_string()))?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|e| TlsError::ConfigBuildError(e.to_string()))?;
 
     Ok((Arc::new(server_config), fingerprint))
+}
+
+/// The crypto provider for every TLS config Carapace builds.
+pub(crate) fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// Set up TLS based on the provided configuration.
@@ -772,29 +779,39 @@ pub fn setup_mtls(config: &MtlsConfig) -> Result<MtlsSetupResult, TlsError> {
 
     // -- Server config: verify client certs against the cluster CA --
     let client_verifier = if config.require_client_cert {
-        rustls::server::WebPkiClientVerifier::builder(Arc::new(root_store.clone()))
-            .build()
-            .map_err(|e| {
-                TlsError::ConfigBuildError(format!("failed to build client verifier: {}", e))
-            })?
+        rustls::server::WebPkiClientVerifier::builder_with_provider(
+            Arc::new(root_store.clone()),
+            crypto_provider(),
+        )
+        .build()
+        .map_err(|e| {
+            TlsError::ConfigBuildError(format!("failed to build client verifier: {}", e))
+        })?
     } else {
-        rustls::server::WebPkiClientVerifier::builder(Arc::new(root_store.clone()))
-            .allow_unauthenticated()
-            .build()
-            .map_err(|e| {
-                TlsError::ConfigBuildError(format!("failed to build client verifier: {}", e))
-            })?
+        rustls::server::WebPkiClientVerifier::builder_with_provider(
+            Arc::new(root_store.clone()),
+            crypto_provider(),
+        )
+        .allow_unauthenticated()
+        .build()
+        .map_err(|e| {
+            TlsError::ConfigBuildError(format!("failed to build client verifier: {}", e))
+        })?
     };
 
     let client_verifier = Arc::new(CrlClientCertVerifier::new(client_verifier, revoked));
 
-    let server_config = rustls::ServerConfig::builder()
+    let server_config = rustls::ServerConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| TlsError::ConfigBuildError(e.to_string()))?
         .with_client_cert_verifier(client_verifier)
         .with_single_cert(node_certs.clone(), node_key.clone_key())
         .map_err(|e| TlsError::ConfigBuildError(format!("server config: {}", e)))?;
 
     // -- Client config: present node cert, verify server against CA --
-    let client_config = rustls::ClientConfig::builder()
+    let client_config = rustls::ClientConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| TlsError::ConfigBuildError(e.to_string()))?
         .with_root_certificates(root_store)
         .with_client_auth_cert(node_certs, node_key)
         .map_err(|e| TlsError::ConfigBuildError(format!("client config: {}", e)))?;
@@ -1366,9 +1383,12 @@ mod tests {
         let mut root_store = rustls::RootCertStore::empty();
         root_store.add(ca_certs[0].clone()).unwrap();
 
-        let client_verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(root_store))
-            .build()
-            .unwrap();
+        let client_verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+            Arc::new(root_store),
+            crypto_provider(),
+        )
+        .build()
+        .unwrap();
 
         let mut revoked = HashSet::new();
         revoked.insert(compute_cert_fingerprint(&node_certs[0]).to_ascii_lowercase());
