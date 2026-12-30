@@ -98,32 +98,24 @@ where
     }
 }
 
+/// Held while a tool changes a file, so one call cannot act on a path that
+/// another call in the same model reply is changing.
+static FILE_MUTATION_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
 /// Move `source` to `dest`, failing with `AlreadyExists` instead of replacing `dest`.
 ///
-/// `fs::rename` replaces an existing file on every platform, and a separate
-/// existence check would let two concurrent moves to one destination both pass.
-/// `hard_link` checks and creates in one step. `source` must be canonical.
+/// `fs::rename` replaces an existing file on every platform. The lock makes the
+/// check and the rename one step for all file tools. Another program can still
+/// create `dest` between them. `source` must be canonical.
 fn rename_no_replace(source: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
-    match fs::hard_link(source, dest) {
-        Ok(()) => fs::remove_file(source).inspect_err(|_| {
-            // Undo the link so a failed move leaves only the source.
-            let _ = fs::remove_file(dest);
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            // On a case-insensitive filesystem, `a.txt` -> `A.txt` finds the source itself.
-            if fs::canonicalize(dest).is_ok_and(|existing| existing == source) {
-                fs::rename(source, dest)
-            } else {
-                Err(e)
-            }
+    let _guard = FILE_MUTATION_LOCK.lock();
+    match fs::symlink_metadata(dest) {
+        // On a case-insensitive filesystem, `a.txt` -> `A.txt` finds the source itself.
+        Ok(_) if !fs::canonicalize(dest).is_ok_and(|existing| existing == source) => {
+            Err(std::io::ErrorKind::AlreadyExists.into())
         }
-        // Some filesystems (exFAT, some network shares) have no hard links. Only
-        // here can another writer create `dest` between the check and the rename.
-        Err(_) => match fs::symlink_metadata(dest) {
-            Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::rename(source, dest),
-            Err(e) => Err(e),
-        },
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => fs::rename(source, dest),
     }
 }
 
@@ -998,6 +990,7 @@ fn file_write_tool(config: Arc<FilesystemConfig>) -> BuiltinTool {
                     Err(e) => return ToolInvokeResult::tool_error(e),
                 };
 
+                let _guard = FILE_MUTATION_LOCK.lock();
                 match fs::write(&target, &content) {
                     Ok(()) => ToolInvokeResult::success(json!({
                         "bytesWritten": content.len(),
@@ -1878,6 +1871,37 @@ mod tests {
         for (i, (src, result)) in sources.iter().zip(&results).enumerate() {
             let kept_at = if result.is_ok() { &dst } else { src };
             assert_eq!(fs::read_to_string(kept_at).unwrap(), i.to_string());
+            assert_eq!(src.exists(), result.is_err());
+        }
+    }
+
+    #[test]
+    fn test_file_move_concurrent_source_reuse_loses_nothing() {
+        // `t` can take the name `s` while another move is still finishing with `s`.
+        for _ in 0..300 {
+            let tmp = TempDir::new().unwrap();
+            let root = tmp.path().canonicalize().unwrap();
+            fs::write(root.join("s"), "from s").unwrap();
+            fs::write(root.join("t"), "from t").unwrap();
+
+            let moves = [("s", "a"), ("s", "b"), ("t", "s")];
+            let barrier = std::sync::Barrier::new(moves.len());
+            std::thread::scope(|scope| {
+                for (src, dst) in moves {
+                    let (root, barrier) = (&root, &barrier);
+                    scope.spawn(move || {
+                        barrier.wait();
+                        let _ = rename_no_replace(&root.join(src), &root.join(dst));
+                    });
+                }
+            });
+
+            let mut contents: Vec<_> = fs::read_dir(&root)
+                .unwrap()
+                .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+                .collect();
+            contents.sort();
+            assert_eq!(contents, ["from s", "from t"]);
         }
     }
 
