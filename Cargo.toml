@@ -97,7 +97,7 @@ libc = "0.2"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 urlencoding = "2"
 crc32fast = "1"
-rpassword = "7"
+rpassword = "8"
 unicode-normalization = "0.1"
 # sigstore-trust-root 0.6.6 depends on tough ^0.21, which is vulnerable to
 # CVE-2026-6966 and CVE-2026-6967. The fork commit follows upstream's tough
@@ -119,7 +119,7 @@ matrix-sdk = { version = "0.20.0", default-features = false, features = ["e2e-en
 # CLI store-rekey code reads and writes serialized StoreCipher export
 # blobs directly. This pin matches the store-encryption crate that
 # matrix-sdk 0.20.0 uses, so the CLI and the SDK share one parser.
-matrix-sdk-store-encryption = "0.20.0"
+matrix-sdk-store-encryption = "0.21.0"
 # `bundled` compiles the SQLite that libsqlite3-sys ships, on every
 # platform. Features unify, so matrix-sdk-sqlite uses it too. Linking the
 # system library would leave SQLite security fixes to the OS, and
